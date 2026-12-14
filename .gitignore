@@ -9,3 +9,6 @@
 /turtle-server/*
 item-to-id.csv
 twow-db-extract.csv
+/preview/frames/
+/preview/out/
+/preview/assets/

@@ -1,5 +1,7 @@
 import json
+import queue
 import subprocess
+import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -15,7 +17,7 @@ class SnapshotUI(tk.Tk):
             value=str(Path("converter/target/debug/wowmodelexport-converter.exe").resolve())
         )
         self.savedvars_var = tk.StringVar(
-            value=r"B:\raven\RavenCraft\WTF\Account\YOUR_ACCOUNT\YOUR_REALM\YOUR_CHARACTER\SavedVariables\WowModelExporterSnapshot.lua"
+            value=r"B:/raven/RavenCraft/WTF/Account/SMBGOOD/Medivh/Osiria/SavedVariables/WowModelExporterSnapshot.lua"
         )
         self.wow_data_var = tk.StringVar(value=r"B:\raven\RavenCraft\Data")
         self.output_configs_var = tk.StringVar(
@@ -23,14 +25,15 @@ class SnapshotUI(tk.Tk):
         )
         self.output_glb_var = tk.StringVar(value=r"B:\raven\RavenCraft\exports")
         self.lookup_var = tk.StringVar(
-            value=r"B:\raven\RavenCraft\item_display_lookup.json"
+            value=r"B:/Dev/wowmodelexport/twow-db-extract.csv"
         )
         self.db_export_var = tk.StringVar(
-            value=r"B:\raven\RavenCraft\db_item_template_export.sql"
+            value=r"B:/Dev/wowmodelexport/item-to-id.csv"
         )
         self.use_item_ids_var = tk.BooleanVar(value=False)
 
         self.snapshots = []
+        self._converter_job_active = False
         self._build()
 
     def _build(self):
@@ -120,8 +123,8 @@ class SnapshotUI(tk.Tk):
         self.log.see(tk.END)
         self.log.configure(state="disabled")
 
-    def _run_converter(self, args):
-        exe = Path(self.converter_var.get())
+    def _run_converter(self, args, executable=None):
+        exe = Path(executable if executable is not None else self.converter_var.get())
         if not exe.exists():
             raise RuntimeError(f"converter exe not found: {exe}")
         completed = subprocess.run(
@@ -140,6 +143,66 @@ class SnapshotUI(tk.Tk):
         if completed.returncode != 0 or not payload.get("ok", False):
             raise RuntimeError(payload.get("error", raw))
         return payload
+
+    def _run_converter_async(self, args, title, message, error_title, on_success):
+        if self._converter_job_active:
+            messagebox.showinfo("Converter busy", "Wait for the current converter task to finish.")
+            return
+
+        # Tk variables must only be accessed from the main thread.
+        executable = self.converter_var.get()
+        result_queue = queue.Queue(maxsize=1)
+        self._converter_job_active = True
+
+        loading = tk.Toplevel(self)
+        loading.title(title)
+        loading.transient(self)
+        loading.resizable(False, False)
+        loading.protocol("WM_DELETE_WINDOW", lambda: None)
+
+        content = ttk.Frame(loading, padding=20)
+        content.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(content, text=message, justify=tk.CENTER).pack(pady=(0, 12))
+        progress = ttk.Progressbar(content, mode="indeterminate", length=320)
+        progress.pack(fill=tk.X)
+        progress.start(10)
+
+        loading.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - loading.winfo_width()) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - loading.winfo_height()) // 2
+        loading.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        loading.grab_set()
+
+        def run():
+            try:
+                payload = self._run_converter(args, executable=executable)
+                result_queue.put((payload, None))
+            except Exception as exc:  # pylint: disable=broad-except
+                result_queue.put((None, exc))
+
+        worker = threading.Thread(target=run, daemon=True)
+
+        def poll_result():
+            try:
+                payload, error = result_queue.get_nowait()
+            except queue.Empty:
+                self.after(100, poll_result)
+                return
+
+            self._converter_job_active = False
+            progress.stop()
+            loading.grab_release()
+            loading.destroy()
+
+            if error is not None:
+                messagebox.showerror(error_title, str(error))
+                self._log(f"[error] {error}")
+                return
+            on_success(payload)
+
+        # Let Tk render the loading dialog before starting the external process.
+        self.after(50, worker.start)
+        self.after(100, poll_result)
 
     def refresh_snapshots(self):
         try:
@@ -210,19 +273,21 @@ class SnapshotUI(tk.Tk):
         if not config_path:
             return
 
-        try:
-            payload = self._run_converter(["export", "--config", config_path])
-        except Exception as exc:  # pylint: disable=broad-except
-            messagebox.showerror("Model generation failed", str(exc))
-            self._log(f"[error] {exc}")
-            return
+        def model_generated(payload):
+            output_path = payload.get("output_path", "")
+            self._log(
+                f"[ok] generated model: {output_path} "
+                f"({payload.get('output_size_bytes', 0)} bytes, "
+                f"{payload.get('geoset_count', 0)} geosets, "
+                f"{payload.get('animation_count', 0)} animations)"
+            )
 
-        output_path = payload.get("output_path", "")
-        self._log(
-            f"[ok] generated model: {output_path} "
-            f"({payload.get('output_size_bytes', 0)} bytes, "
-            f"{payload.get('geoset_count', 0)} geosets, "
-            f"{payload.get('animation_count', 0)} animations)"
+        self._run_converter_async(
+            ["export", "--config", config_path],
+            title="Generating Model",
+            message="Generating the model...\nThis may take several minutes.",
+            error_title="Model generation failed",
+            on_success=model_generated,
         )
 
     def _generate(self, snapshot_id):

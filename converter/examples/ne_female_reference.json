@@ -1,0 +1,32 @@
+{
+  "wow_data_path": "B:/ravencraft/twmoa_1181/twmoa_1181/Data",
+  "output_path": "B:/Dev/wowmodelexport/preview/assets/character.glb",
+  "profile": {
+    "race": "nightelf",
+    "sex": "female",
+    "skin_index": 0,
+    "face_index": 0,
+    "hair_style_index": 0,
+    "hair_color_index": 0,
+    "facial_hair_index": 0
+  },
+  "equipment_display_ids": {
+    "chest": 1184,
+    "feet": 3250,
+    "mainhand": 31999
+  },
+  "animation_ids": [
+    0,
+    4,
+    5,
+    60,
+    64,
+    67,
+    68,
+    69,
+    70
+  ],
+  "sequence_files": [
+    "B:/Dev/wowmodelexport/preview/demo.timeline.json"
+  ]
+}

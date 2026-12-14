@@ -28,6 +28,16 @@ impl DbcTable {
         self.get_u32(row, field).map(|v| v as i32)
     }
 
+    /// Like `get_string`, but only when the offset is the start of a string
+    /// (preceded by NUL), so small integers are not misread as text.
+    pub fn get_string_start(&self, row: &[u32], field: usize) -> Option<String> {
+        let offset = self.get_u32(row, field)? as usize;
+        if offset == 0 || self.strings.get(offset - 1) != Some(&0) {
+            return None;
+        }
+        self.get_string(row, field)
+    }
+
     pub fn get_string(&self, row: &[u32], field: usize) -> Option<String> {
         let offset = self.get_u32(row, field)? as usize;
         if offset == 0 || offset >= self.strings.len() {
@@ -69,6 +79,7 @@ pub struct ItemDisplayInfoRecord {
     pub geoset_group_2: Option<i32>,
     pub geoset_group_3: Option<i32>,
     pub flags: Option<i32>,
+    pub component_textures: [Option<String>; 8],
 }
 
 #[derive(Debug, Clone)]
@@ -84,7 +95,7 @@ pub struct CharacterFacialHairStyleRecord {
     pub race: i32,
     pub gender: i32,
     pub variation: i32,
-    pub geosets: [i32; 5],
+    pub geosets: [i32; 3],
 }
 
 #[derive(Debug, Clone)]
@@ -160,8 +171,8 @@ pub fn decode_char_sections(table: &DbcTable) -> Vec<CharSectionRecord> {
                 race: table.get_i32(row, 1)?,
                 gender: table.get_i32(row, 2)?,
                 section_type: table.get_i32(row, 3)?,
-                color: table.get_i32(row, 4)?,
-                variation: table.get_i32(row, 5)?,
+                variation: table.get_i32(row, 4)?,
+                color: table.get_i32(row, 5)?,
                 texture_1: table.get_string(row, 6),
                 texture_2: table.get_string(row, 7),
                 texture_3: table.get_string(row, 8),
@@ -191,6 +202,9 @@ pub fn decode_item_display_info(table: &DbcTable) -> BTreeMap<u32, ItemDisplayIn
                     geoset_group_2: table.get_i32(row, 8),
                     geoset_group_3: table.get_i32(row, 9),
                     flags: table.get_i32(row, 10),
+                    // 1.12 layout: fields 14..=21 are ArmUpper, ArmLower, Hand, TorsoUpper,
+                    // TorsoLower, LegUpper, LegLower, Foot.
+                    component_textures: std::array::from_fn(|i| table.get_string(row, 14 + i)),
                 },
             ))
         })
@@ -203,10 +217,10 @@ pub fn decode_char_hair_geosets(table: &DbcTable) -> Vec<CharHairGeosetRecord> {
         .iter()
         .filter_map(|row| {
             Some(CharHairGeosetRecord {
-                race: table.get_i32(row, 0)?,
-                gender: table.get_i32(row, 1)?,
-                variation: table.get_i32(row, 2)?,
-                geoset: table.get_i32(row, 3)?,
+                race: table.get_i32(row, 1)?,
+                gender: table.get_i32(row, 2)?,
+                variation: table.get_i32(row, 3)?,
+                geoset: table.get_i32(row, 4)?,
             })
         })
         .collect()
@@ -222,11 +236,9 @@ pub fn decode_character_facial_hair_styles(table: &DbcTable) -> Vec<CharacterFac
                 gender: table.get_i32(row, 1)?,
                 variation: table.get_i32(row, 2)?,
                 geosets: [
-                    table.get_i32(row, 3)?,
-                    table.get_i32(row, 4)?,
-                    table.get_i32(row, 5)?,
                     table.get_i32(row, 6)?,
                     table.get_i32(row, 7)?,
+                    table.get_i32(row, 8)?,
                 ],
             })
         })
@@ -301,25 +313,27 @@ mod tests {
     }
 
     #[test]
-    fn decodes_hair_and_helmet_rows() {
+    fn decodes_customization_rows_at_classic_offsets() {
         let table = DbcTable {
             header: DbcHeader {
                 record_count: 1,
-                field_count: 8,
-                record_size: 32,
+                field_count: 9,
+                record_size: 36,
                 string_block_size: 1,
             },
-            rows: vec![vec![4, 1, 2, 701, 11, 12, 13, 14]],
+            rows: vec![vec![4, 1, 2, 3, 701, 0, 11, 12, 13]],
             strings: vec![0],
         };
 
         let hair = decode_char_hair_geosets(&table);
         assert_eq!(hair[0].geoset, 701);
+        assert_eq!(hair[0].race, 1);
+        assert_eq!(hair[0].variation, 3);
 
         let facial = decode_character_facial_hair_styles(&table);
-        assert_eq!(facial[0].geosets[0], 701);
+        assert_eq!(facial[0].geosets, [11, 12, 13]);
 
         let helmet = decode_helmet_geoset_vis_data(&table);
-        assert_eq!(helmet.get(&4).map(|r| r.geoset_vis.len()), Some(7));
+        assert_eq!(helmet.get(&4).map(|r| r.geoset_vis.len()), Some(8));
     }
 }

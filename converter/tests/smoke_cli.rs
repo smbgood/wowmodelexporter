@@ -62,6 +62,9 @@ fn validate_passes_and_export_fails_for_invalid_archive_stub() {
         "export unexpectedly succeeded with fake MPQ"
     );
     let stderr = String::from_utf8_lossy(&export.stderr);
-    assert!(stderr.contains("open MPQ") || stderr.contains("file not found in MPQ set"));
+    assert!(
+        stderr.contains("open MPQ") || stderr.contains("file not found in MPQ set"),
+        "unexpected export error: {stderr}"
+    );
     assert!(!output.exists(), "did not expect GLB output");
 }

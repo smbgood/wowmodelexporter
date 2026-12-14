@@ -32,6 +32,49 @@ pub struct ExportConfig {
     pub equipment_display_ids: BTreeMap<String, u32>,
     #[serde(default)]
     pub animation_ids: Vec<u16>,
+    /// Timeline files (JSON, `SequenceSpec`) to bake into extra clips with blended transitions.
+    #[serde(default)]
+    pub sequence_files: Vec<PathBuf>,
+}
+
+/// A performance: WoW animations played back to back, baked into one clip.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SequenceSpec {
+    pub name: String,
+    #[serde(default = "default_fps")]
+    pub fps: f32,
+    /// Crossfade at the start of each step, in seconds.
+    #[serde(default = "default_blend")]
+    pub blend_sec: f32,
+    pub steps: Vec<SequenceStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SequenceStep {
+    /// AnimationData id (0 Stand, 4 Walk, 60 EmoteTalk, ...). The clip loops to fill the step.
+    pub animation: u16,
+    pub seconds: f32,
+}
+
+fn default_fps() -> f32 {
+    30.0
+}
+
+fn default_blend() -> f32 {
+    0.2
+}
+
+impl SequenceSpec {
+    pub fn from_json_file(path: &Path) -> Result<Self> {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("failed to read sequence file: {}", path.display()))?;
+        let spec: SequenceSpec = serde_json::from_str(&raw)
+            .with_context(|| format!("failed to parse sequence file: {}", path.display()))?;
+        if spec.steps.is_empty() || spec.fps <= 0.0 || spec.steps.iter().any(|s| s.seconds <= 0.0) {
+            bail!("sequence {} needs steps with positive seconds and a positive fps", spec.name);
+        }
+        Ok(spec)
+    }
 }
 
 impl ExportConfig {
@@ -102,6 +145,7 @@ mod tests {
             },
             equipment_display_ids: BTreeMap::new(),
             animation_ids: vec![0, 4, 5],
+            sequence_files: Vec::new(),
         }
     }
 

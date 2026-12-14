@@ -1,0 +1,52 @@
+{
+ "object": "goal.check",
+ "at": "render",
+ "goals": [
+  {
+   "name": "floor",
+   "kind": "floor",
+   "step": null,
+   "after": [],
+   "passed": true,
+   "errors": 0,
+   "warnings": 0,
+   "checks": [
+    "frames",
+    "place",
+    "captions",
+    "floor",
+    "render"
+   ],
+   "files": [
+    "out/osiria-demo.mp4"
+   ]
+  }
+ ],
+ "root": "B:/Dev/wowmodelexport/preview",
+ "when": 1797264782,
+ "passed": true,
+ "errors": 0,
+ "warnings": 0,
+ "files": [
+  "out/osiria-demo.mp4"
+ ],
+ "checks": [
+  "frames",
+  "place",
+  "captions",
+  "floor",
+  "render"
+ ],
+ "findings": [],
+ "waits": [
+  {
+   "check": "captions",
+   "file": "out/osiria-demo.mp4",
+   "says": "no transcript of osiria-demo.mp4: `raea words` couldn't hear it here (REFUSED  raea words: cutting B:/Dev/wowmodelexport/preview/out/osiria-demo.mp4 by its words needs its transcript, and raea transcribes only on a Mac so far: giv)"
+  }
+ ],
+ "broke": [],
+ "plan": [],
+ "asks": [],
+ "fixed": []
+}

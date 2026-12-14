@@ -1,0 +1,15 @@
+{
+  "name": "Demo",
+  "fps": 30,
+  "blend_sec": 0.2,
+  "steps": [
+    { "label": "enter", "animation": 4, "seconds": 2.5 },
+    { "label": "turn", "animation": 0, "seconds": 0.9 },
+    { "label": "hello", "animation": 67, "seconds": 2.0 },
+    { "label": "intro", "animation": 60, "seconds": 4.2 },
+    { "label": "nice", "animation": 64, "seconds": 2.1 },
+    { "label": "cheer", "animation": 68, "seconds": 1.6 },
+    { "label": "smile", "animation": 70, "seconds": 2.5 },
+    { "label": "rest", "animation": 0, "seconds": 1.2 }
+  ]
+}

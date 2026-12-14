@@ -32,19 +32,25 @@ pub fn parse_blp(bytes: &[u8]) -> Result<BlpHeader> {
     if bytes.len() < 148 {
         bail!("BLP file too small: {} bytes", bytes.len());
     }
-    if &bytes[0..4] != b"BLP1" {
-        bail!("invalid BLP signature; expected BLP1");
+    let blp2 = &bytes[0..4] == b"BLP2";
+    if !blp2 && &bytes[0..4] != b"BLP1" {
+        bail!("invalid BLP signature; expected BLP1 or BLP2");
     }
-    let compression_raw = read_u32(bytes, 4)?;
+    let compression_raw = if blp2 {
+        u32::from(read_u8(bytes, 8)?)
+    } else {
+        read_u32(bytes, 4)?
+    };
     let compression = match compression_raw {
         0 => BlpCompression::Jpeg,
         1 => BlpCompression::Paletted,
         2 => BlpCompression::Dxt,
         other => BlpCompression::Unknown(other),
     };
-    let alpha_bits = read_u8(bytes, 8)?;
-    let alpha_encoding = read_u8(bytes, 9)?;
-    let has_mips = read_u8(bytes, 10)?;
+    let field_offset = if blp2 { 9 } else { 8 };
+    let alpha_bits = read_u8(bytes, field_offset)?;
+    let alpha_encoding = read_u8(bytes, field_offset + 1)?;
+    let has_mips = read_u8(bytes, field_offset + 2)?;
     let width = read_u32(bytes, 12)?;
     let height = read_u32(bytes, 16)?;
 
@@ -170,7 +176,11 @@ fn decode_dxt(header: &BlpHeader, mip_data: &[u8]) -> Result<Vec<u8>> {
     let mut out = vec![0u8; width * height * 4];
     let block_w = width.div_ceil(4);
     let block_h = height.div_ceil(4);
-    let block_size = if header.alpha_bits > 1 { 16 } else { 8 };
+    let block_size = if header.alpha_encoding == 0 || header.alpha_bits <= 1 {
+        8
+    } else {
+        16
+    };
     let needed = block_w
         .checked_mul(block_h)
         .and_then(|n| n.checked_mul(block_size))
@@ -185,6 +195,15 @@ fn decode_dxt(header: &BlpHeader, mip_data: &[u8]) -> Result<Vec<u8>> {
             if block_size == 8 {
                 decode_dxt1_block(
                     &mip_data[offset..offset + 8],
+                    bx,
+                    by,
+                    width,
+                    height,
+                    &mut out,
+                )?;
+            } else if header.alpha_encoding == 7 {
+                decode_dxt5_block(
+                    &mip_data[offset..offset + 16],
                     bx,
                     by,
                     width,
@@ -302,6 +321,56 @@ fn decode_dxt3_block(
     Ok(())
 }
 
+fn decode_dxt5_block(
+    block: &[u8],
+    bx: usize,
+    by: usize,
+    width: usize,
+    height: usize,
+    out: &mut [u8],
+) -> Result<()> {
+    if block.len() < 16 {
+        bail!("short DXT5 block");
+    }
+    let alpha_0 = block[0];
+    let alpha_1 = block[1];
+    let mut alpha_palette = [0u8; 8];
+    alpha_palette[0] = alpha_0;
+    alpha_palette[1] = alpha_1;
+    if alpha_0 > alpha_1 {
+        for index in 1..=6 {
+            alpha_palette[index + 1] = (((7 - index) as u16 * u16::from(alpha_0)
+                + index as u16 * u16::from(alpha_1))
+                / 7) as u8;
+        }
+    } else {
+        for index in 1..=4 {
+            alpha_palette[index + 1] = (((5 - index) as u16 * u16::from(alpha_0)
+                + index as u16 * u16::from(alpha_1))
+                / 5) as u8;
+        }
+        alpha_palette[6] = 0;
+        alpha_palette[7] = 255;
+    }
+    let alpha_indices = u64::from_le_bytes([
+        block[2], block[3], block[4], block[5], block[6], block[7], 0, 0,
+    ]);
+
+    decode_dxt1_block(&block[8..16], bx, by, width, height, out)?;
+    for y in 0..4 {
+        for x in 0..4 {
+            let px = bx * 4 + x;
+            let py = by * 4 + y;
+            if px >= width || py >= height {
+                continue;
+            }
+            let alpha_index = ((alpha_indices >> (3 * (y * 4 + x))) & 0x7) as usize;
+            out[(py * width + px) * 4 + 3] = alpha_palette[alpha_index];
+        }
+    }
+    Ok(())
+}
+
 fn rgb565(v: u16) -> [u8; 4] {
     let r = ((v >> 11) & 0x1F) as u8;
     let g = ((v >> 5) & 0x3F) as u8;
@@ -385,5 +454,25 @@ mod tests {
         assert_eq!(image.width, 4);
         assert_eq!(image.height, 4);
         assert_eq!(image.rgba[0], 255);
+    }
+
+    #[test]
+    fn decodes_blp2_paletted_header() {
+        let mut bytes = blank_header();
+        bytes[0..4].copy_from_slice(b"BLP2");
+        bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+        bytes[8] = 1;
+        bytes[9] = 8;
+        bytes[10] = 8;
+        bytes[11] = 1;
+        bytes[20..24].copy_from_slice(&(1172u32).to_le_bytes());
+        bytes[84..88].copy_from_slice(&(2u32).to_le_bytes());
+        let pal = 148 + 4;
+        bytes[pal + 2] = 255;
+        bytes.push(1);
+        bytes.push(200);
+
+        let image = decode_blp_rgba(&bytes).expect("decode BLP2");
+        assert_eq!(image.rgba, vec![255, 0, 0, 200]);
     }
 }

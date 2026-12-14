@@ -24,12 +24,34 @@ pub struct SkinSubmesh {
     pub triangle_count: u16,
 }
 
+impl SkinSubmesh {
+    /// First triangle-list index. Vanilla stores the high 16 bits of large
+    /// offsets in `level`, so character models past 65535 indices still resolve.
+    pub fn index_start(&self) -> usize {
+        usize::from(self.start_triangle) + (usize::from(self.level) << 16)
+    }
+}
+
+/// A batch: which submesh draws with which texture and render state.
+#[derive(Debug, Clone)]
+pub struct SkinTextureUnit {
+    pub flags: u8,
+    pub priority: i8,
+    pub shader_id: u16,
+    pub submesh_index: u16,
+    pub render_flag_index: u16,
+    pub material_layer: u16,
+    pub texture_count: u16,
+    pub texture_combo_index: u16,
+}
+
 #[derive(Debug, Clone)]
 pub struct SkinData {
     pub header: SkinHeader,
     pub indices: Vec<u16>,
     pub triangles: Vec<u16>,
     pub submeshes: Vec<SkinSubmesh>,
+    pub texture_units: Vec<SkinTextureUnit>,
 }
 
 pub fn parse_skin(bytes: &[u8]) -> Result<SkinData> {
@@ -51,6 +73,38 @@ pub fn parse_skin(bytes: &[u8]) -> Result<SkinData> {
         indices: parse_u16_array(bytes, header.indices)?,
         triangles: parse_u16_array(bytes, header.triangles)?,
         submeshes: parse_submeshes(bytes, header.submeshes)?,
+        texture_units: parse_texture_units(bytes, header.texture_units)?,
+        header,
+    })
+}
+
+/// Parses a Vanilla M2's first embedded skin profile.
+///
+/// Unlike later clients, 1.12 commonly stores the same arrays represented by a
+/// `.skin` file directly inside the M2. The profile has no `SKIN` signature, so
+/// its array descriptors begin at the supplied view-record offset.
+pub fn parse_embedded_skin(bytes: &[u8], view_offset: u32) -> Result<SkinData> {
+    let base = view_offset as usize;
+    if base.checked_add(44).is_none_or(|end| end > bytes.len()) {
+        bail!(
+            "embedded M2 skin profile out of range: offset={} bytes={}",
+            base,
+            bytes.len()
+        );
+    }
+
+    let header = SkinHeader {
+        indices: read_array(bytes, base)?,
+        triangles: read_array(bytes, base + 8)?,
+        submeshes: read_array(bytes, base + 24)?,
+        texture_units: read_array(bytes, base + 32)?,
+    };
+
+    Ok(SkinData {
+        indices: parse_u16_array(bytes, header.indices)?,
+        triangles: parse_u16_array(bytes, header.triangles)?,
+        submeshes: parse_submeshes(bytes, header.submeshes)?,
+        texture_units: parse_texture_units(bytes, header.texture_units)?,
         header,
     })
 }
@@ -108,6 +162,41 @@ fn parse_submeshes(bytes: &[u8], ar: SkinArrayRef) -> Result<Vec<SkinSubmesh>> {
         });
     }
     Ok(out)
+}
+
+fn parse_texture_units(bytes: &[u8], ar: SkinArrayRef) -> Result<Vec<SkinTextureUnit>> {
+    let count = ar.count as usize;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let base = ar.offset as usize;
+    let stride = 24usize;
+    let needed = base
+        .checked_add(count.saturating_mul(stride))
+        .ok_or_else(|| anyhow!("texture unit block overflow"))?;
+    if needed > bytes.len() {
+        bail!(
+            "texture unit block out of range: offset={} count={} bytes={}",
+            base,
+            count,
+            bytes.len()
+        );
+    }
+    (0..count)
+        .map(|i| {
+            let off = base + i * stride;
+            Ok(SkinTextureUnit {
+                flags: bytes[off],
+                priority: bytes[off + 1] as i8,
+                shader_id: read_u16(bytes, off + 2)?,
+                submesh_index: read_u16(bytes, off + 4)?,
+                render_flag_index: read_u16(bytes, off + 10)?,
+                material_layer: read_u16(bytes, off + 12)?,
+                texture_count: read_u16(bytes, off + 14)?,
+                texture_combo_index: read_u16(bytes, off + 16)?,
+            })
+        })
+        .collect()
 }
 
 fn read_array(bytes: &[u8], offset: usize) -> Result<SkinArrayRef> {
@@ -171,5 +260,31 @@ mod tests {
         let skin = parse_skin(&bytes).expect("skin");
         assert_eq!(skin.indices.len(), 3);
         assert_eq!(skin.submeshes[0].geoset_id, 702);
+    }
+
+    #[test]
+    fn parse_embedded_m2_skin_profile() {
+        let mut bytes = vec![0u8; 256];
+        let view = 16usize;
+        bytes[view..view + 4].copy_from_slice(&3u32.to_le_bytes());
+        bytes[view + 4..view + 8].copy_from_slice(&80u32.to_le_bytes());
+        bytes[view + 8..view + 12].copy_from_slice(&3u32.to_le_bytes());
+        bytes[view + 12..view + 16].copy_from_slice(&86u32.to_le_bytes());
+        bytes[view + 24..view + 28].copy_from_slice(&1u32.to_le_bytes());
+        bytes[view + 28..view + 32].copy_from_slice(&96u32.to_le_bytes());
+
+        for (offset, value) in [(80usize, 0u16), (82, 1), (84, 2), (86, 0), (88, 1), (90, 2)] {
+            bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[96..98].copy_from_slice(&0u16.to_le_bytes());
+        bytes[100..102].copy_from_slice(&0u16.to_le_bytes());
+        bytes[102..104].copy_from_slice(&3u16.to_le_bytes());
+        bytes[104..106].copy_from_slice(&0u16.to_le_bytes());
+        bytes[106..108].copy_from_slice(&3u16.to_le_bytes());
+
+        let skin = parse_embedded_skin(&bytes, view as u32).expect("embedded skin");
+        assert_eq!(skin.indices, vec![0, 1, 2]);
+        assert_eq!(skin.triangles, vec![0, 1, 2]);
+        assert_eq!(skin.submeshes[0].geoset_id, 0);
     }
 }
